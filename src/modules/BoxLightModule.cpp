@@ -8,6 +8,10 @@
 #define LINK_TX_PIN 2
 #define LINK_BAUD 115200
 #define LINK_CHANNEL_INDEX 1   // TrustUp secondary channel
+// L0 (2026-11-16): frames of 8..LINK_MAX_PAYLOAD bytes are carried unchanged in both directions
+// (previously every frame was cut to 8). Must not exceed the periph's link buffer (32).
+#define LINK_MIN_PAYLOAD 8
+#define LINK_MAX_PAYLOAD 32
 
 BoxLightModule *boxLightModule;
 static HardwareSerial periphLink(2);
@@ -33,12 +37,12 @@ ProcessMessage BoxLightModule::handleReceived(const meshtastic_MeshPacket &mp)
 {
     auto &p = mp.decoded;
     LOG_INFO("BoxLight: %d bytes from 0x%x", (int)p.payload.size, (unsigned int)mp.from);
-    if (p.payload.size < 8) {
-        LOG_WARN("BoxLight: short payload, ignored");
+    if (p.payload.size < LINK_MIN_PAYLOAD || p.payload.size > LINK_MAX_PAYLOAD) {
+        LOG_WARN("BoxLight: payload size outside %d-%d, ignored", LINK_MIN_PAYLOAD, LINK_MAX_PAYLOAD);
         return ProcessMessage::CONTINUE;
     }
     LOG_INFO("BoxLight: ver=%d cmd=%d -> periphLink", (int)p.payload.bytes[0], (int)p.payload.bytes[1]);
-    linkSend(p.payload.bytes, 8);
+    linkSend(p.payload.bytes, (uint8_t)p.payload.size);
     return ProcessMessage::CONTINUE;
 }
 
@@ -48,7 +52,7 @@ static void sendEventToMesh(BoxLightModule *m, const uint8_t *payload, uint8_t l
 int32_t BoxLightModule::runOnce()
 {
     static uint8_t st = 0, len = 0, idx = 0, xr = 0;
-    static uint8_t buf[32];
+    static uint8_t buf[LINK_MAX_PAYLOAD];
     while (periphLink.available()) {
         uint8_t c = periphLink.read();
         switch (st) {
@@ -67,13 +71,13 @@ int32_t BoxLightModule::runOnce()
 
 static void sendEventToMesh(BoxLightModule *m, const uint8_t *payload, uint8_t len)
 {
-    if (len < 8 || payload[0] != 1) { LOG_WARN("BoxLight: link frame ignored (len/ver)"); return; }
+    if (len < LINK_MIN_PAYLOAD || len > LINK_MAX_PAYLOAD || payload[0] != 1) { LOG_WARN("BoxLight: link frame ignored (len/ver)"); return; }
     meshtastic_MeshPacket *p = m->allocDataPacket();
     p->to = NODENUM_BROADCAST;
     p->channel = LINK_CHANNEL_INDEX;
     p->want_ack = false;
-    p->decoded.payload.size = 8;
-    memcpy(p->decoded.payload.bytes, payload, 8);
-    LOG_INFO("BoxLight: event cmd=0x%02x source=%d -> mesh", payload[1], payload[2]);
+    p->decoded.payload.size = len;
+    memcpy(p->decoded.payload.bytes, payload, len);
+    LOG_INFO("BoxLight: %d-byte frame cmd=0x%02x p2=%d -> mesh", (int)len, payload[1], payload[2]);
     service->sendToMesh(p, RX_SRC_LOCAL, true);
 }
