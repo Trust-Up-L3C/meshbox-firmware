@@ -92,7 +92,7 @@ int32_t SerialConsole::runOnce()
 #if defined(SERIAL_HAS_ON_RECEIVE) || defined(CONFIG_IDF_TARGET_ESP32S2)
     return Port.available() ? delay : INT32_MAX;
 #elif defined(IS_USB_SERIAL)
-    return HWCDC::isPlugged() ? delay : (1000 * 20);
+    return delay; // MeshBox: was HWCDC::isPlugged() ? delay : 20 s. isPlugged() is false with USB_MODE=0, so host commands waited up to 20 s (bench 2026-12-07)
 #else
     return delay;
 #endif
